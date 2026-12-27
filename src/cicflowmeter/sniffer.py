@@ -1,18 +1,22 @@
 import argparse
+import os
 import sys
 import threading
 import time
-from contextlib import closing, nullcontext
+import zlib
+from contextlib import closing, nullcontext, suppress
 from pathlib import Path
 
 from scapy.error import Scapy_Exception
 from scapy.sendrecv import AsyncSniffer
+from scapy.utils import PcapReader
 
 from .features.record import FLOW_FIELDS
 from .flow_session import FlowSession
 from .writer import CSVWriter, output_writer_factory
 
 GC_INTERVAL = 1.0
+CAPTURE_ERRORS = (OSError, EOFError, zlib.error, Scapy_Exception)
 
 
 def _start_periodic_gc(session, interval):
@@ -22,7 +26,8 @@ def _start_periodic_gc(session, interval):
         while not stop.wait(interval):
             try:
                 session.garbage_collect(time.time())
-            except OSError:
+            except Exception:
+                # Losing this thread would let idle flows accumulate until exit.
                 session.logger.exception("Periodic flow collection failed")
 
     thread = threading.Thread(target=collect, name="flow-gc", daemon=True)
@@ -30,31 +35,73 @@ def _start_periodic_gc(session, interval):
     return stop, thread
 
 
-def _run_capture(writer, fields, verbose, *, capture=None, interface=None):
+def _run_offline(reader, writer, fields, verbose):
     session = FlowSession(writer, fields, verbose)
-    if capture is None:
-        sniffer = AsyncSniffer(
-            iface=interface, filter="ip and (tcp or udp)", prn=session.process, store=False
-        )
-    else:
-        sniffer = AsyncSniffer(offline=str(capture), prn=session.process, store=False)
-
-    timer = None
     try:
-        if capture is None:
-            timer = _start_periodic_gc(session, GC_INTERVAL)
+        for packet in reader:
+            session.process(packet)
+    finally:
+        session.flush_flows()
+
+
+def _run_live(interface, writer, fields, verbose):
+    session = FlowSession(writer, fields, verbose)
+    started = threading.Event()
+    failures = []
+
+    def process(packet):
+        # Scapy only warns when a callback raises, so keep the error to report it.
+        try:
+            session.process(packet)
+        except Exception as error:
+            failures.append(error)
+            raise
+
+    sniffer = AsyncSniffer(
+        iface=interface, filter="ip and (tcp or udp)", prn=process, store=False,
+        started_callback=started.set,
+    )
+    stop, thread = _start_periodic_gc(session, GC_INTERVAL)
+    try:
         sniffer.start()
         sniffer.join()
     except KeyboardInterrupt:
         if sniffer.running:
             sniffer.stop()
+        if failures:
+            raise failures[0] from None
         raise
+    except (OSError, ValueError, Scapy_Exception) as error:
+        if started.is_set():
+            raise
+        raise SystemExit(f"Cannot capture on '{interface}': {error}") from None
     finally:
-        if timer is not None:
-            stop, thread = timer
-            stop.set()
-            thread.join()
+        stop.set()
+        thread.join()
         session.flush_flows()
+
+    if failures:
+        raise failures[0]
+    # Nothing but an interrupt ends a healthy live capture.
+    raise SystemExit(f"Capture on '{interface}' stopped unexpectedly; output may be partial.")
+
+
+def _process_file(capture, mode, output, fields, verbose):
+    try:
+        # Open the capture first: creating a CSV discards any previous contents.
+        with PcapReader(str(capture)) as reader:
+            if mode == "csv" and os.path.exists(output) and os.path.samefile(capture, output):
+                raise SystemExit(f"Output '{output}' is the input capture; choose another path.")
+            writer = output_writer_factory(mode, output)
+            try:
+                _run_offline(reader, writer, fields, verbose)
+            except BaseException:
+                with suppress(OSError):
+                    writer.close()
+                raise
+    except CAPTURE_ERRORS as error:
+        raise SystemExit(f"Failed to process '{capture}': {error}") from None
+    writer.close()  # Reports any failed HTTP deliveries.
 
 
 def _process_directory(input_dir, output_dir, fields, verbose, merge):
@@ -80,13 +127,14 @@ def _process_directory(input_dir, output_dir, fields, verbose, merge):
     with merged_output as shared_writer:
         for capture in captures:
             try:
-                output = (
-                    nullcontext(shared_writer) if shared_writer is not None
-                    else closing(CSVWriter(output_dir / f"{capture.stem}.csv"))
-                )
-                with output as writer:
-                    _run_capture(writer, fields, verbose, capture=capture)
-            except (OSError, EOFError, Scapy_Exception) as error:
+                with PcapReader(str(capture)) as reader:
+                    output = (
+                        nullcontext(shared_writer) if shared_writer is not None
+                        else closing(CSVWriter(output_dir / f"{capture.stem}.csv"))
+                    )
+                    with output as writer:
+                        _run_offline(reader, writer, fields, verbose)
+            except CAPTURE_ERRORS as error:
                 failures += 1
                 print(f"Failed to process '{capture}': {error}", file=sys.stderr)
 
@@ -138,9 +186,11 @@ def main():
                 _process_directory(args.directory, Path(args.output), fields, args.verbose, args.merge)
             except OSError as error:
                 raise SystemExit(str(error)) from None
+        elif args.file is not None:
+            _process_file(args.file, args.mode, args.output, fields, args.verbose)
         else:
             with closing(output_writer_factory(args.mode, args.output)) as writer:
-                _run_capture(writer, fields, args.verbose, capture=args.file, interface=args.interface)
+                _run_live(args.interface, writer, fields, args.verbose)
     except KeyboardInterrupt:
         if args.interface is None:
             raise SystemExit(130) from None

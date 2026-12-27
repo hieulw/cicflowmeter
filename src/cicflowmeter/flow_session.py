@@ -57,9 +57,6 @@ class FlowSession:
             if self.packets_count % PACKETS_PER_GC == 0:
                 self._collect_expired(pkt.time)
 
-    def get_flows(self):
-        return self.flows.values()
-
     def _emit(self, key: tuple) -> None:
         flow = self.flows.pop(key)
         self.output_writer.write(flow.get_data(self.fields))

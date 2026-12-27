@@ -9,6 +9,10 @@ import pytest
 import requests
 from scapy.layers.inet import IP, TCP, UDP
 from scapy.layers.l2 import Ether
+from scapy.packet import Padding
+from scapy.plist import PacketList
+from scapy.sendrecv import AsyncSniffer
+from scapy.supersocket import IterSocket
 from scapy.utils import PcapNgWriter, wrpcap
 
 from cicflowmeter import sniffer
@@ -346,3 +350,91 @@ def test_directory_continues_after_bad_capture_but_reports_failure(
     else:
         rows = csv_rows(output / "a.csv") + csv_rows(output / "c.csv")
     assert [row["src_port"] for row in rows] == ["12345", "23456"]
+
+
+@pytest.mark.parametrize("mode", ["single", "directory"])
+@pytest.mark.parametrize("contents", [None, b"", b"not a capture"])
+def test_unreadable_capture_preserves_previous_output(
+    monkeypatch, tmp_path, capsys, mode, contents
+):
+    args, output = directory_capture_args(tmp_path, mode, [packet(0)])
+    capture = tmp_path / "captures" / "historical.pcap"
+    if contents is None:
+        if mode == "directory":
+            pytest.skip("directory mode only lists captures that exist")
+        capture.unlink()
+    else:
+        capture.write_bytes(contents)
+    output.parent.mkdir(exist_ok=True)
+    output.write_text("previous result\n")
+
+    with pytest.raises(SystemExit) as error:
+        run_cli(monkeypatch, *args)
+
+    assert "historical.pcap" in f"{error.value}{capsys.readouterr().err}"
+    assert output.read_text() == "previous result\n"
+
+
+def test_output_cannot_overwrite_the_input_capture(monkeypatch, tmp_path):
+    capture = tmp_path / "example.pcap"
+    wrpcap(str(capture), [packet(0)])
+    original = capture.read_bytes()
+
+    with pytest.raises(SystemExit, match="is the input capture"):
+        run_cli(monkeypatch, "-f", capture, "-c", capture)
+
+    assert capture.read_bytes() == original
+
+
+def test_offline_write_failure_is_reported(monkeypatch, tmp_path):
+    def fail(writer, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(CSVWriter, "write", fail)
+    # The reset completes a flow while packets are still being read.
+    with pytest.raises(SystemExit, match="disk full"):
+        convert(monkeypatch, tmp_path, [packet(0, flags="R")])
+
+
+def use_live_packets(monkeypatch, packets):
+    """Run Scapy's real sniff loop on prepared packets, which then run out."""
+
+    def live(iface, **kwargs):
+        return AsyncSniffer(opened_socket=IterSocket(PacketList(packets)), **kwargs)
+
+    monkeypatch.setattr(sniffer, "AsyncSniffer", live)
+
+
+def test_live_capture_that_stops_is_reported_after_flushing(monkeypatch, tmp_path):
+    output = tmp_path / "flows.csv"
+    use_live_packets(monkeypatch, [packet(0), packet(1, reverse=True)])
+
+    with pytest.raises(SystemExit, match="stopped unexpectedly"):
+        run_cli(monkeypatch, "-i", "test0", "-c", output)
+
+    row, = csv_rows(output)
+    assert (row["tot_fwd_pkts"], row["tot_bwd_pkts"]) == ("1", "1")
+
+
+def test_live_write_failure_is_not_swallowed_by_scapy(monkeypatch, tmp_path):
+    def fail(writer, data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(CSVWriter, "write", fail)
+    use_live_packets(monkeypatch, [packet(0, flags="R")])
+
+    with pytest.raises(OSError, match="disk full"):
+        run_cli(monkeypatch, "-i", "test0", "-c", tmp_path / "flows.csv")
+
+
+@pytest.mark.parametrize("udp", [False, True])
+@pytest.mark.parametrize(("payload", "data_packets"), [(b"", 0), (b"abc", 4)])
+def test_ethernet_padding_is_not_payload(monkeypatch, tmp_path, udp, payload, data_packets):
+    packets = [packet(i / 4, udp=udp) / payload / Padding(b"\0" * 6) for i in range(4)]
+
+    row, = convert(monkeypatch, tmp_path, packets)
+
+    assert int(row["fwd_act_data_pkts"]) == data_packets
+    assert float(row["fwd_byts_b_avg"]) == data_packets * len(payload)
+    # Captured frame sizes still include the padding.
+    assert int(row["totlen_fwd_pkts"]) == sum(map(len, packets))

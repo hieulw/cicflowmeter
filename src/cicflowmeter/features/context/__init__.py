@@ -15,6 +15,10 @@ class PacketDirection(Enum):
     FORWARD = auto()
     REVERSE = auto()
 
+    @property
+    def opposite(self) -> "PacketDirection":
+        return PacketDirection.REVERSE if self is PacketDirection.FORWARD else PacketDirection.FORWARD
+
 
 def get_packet_flow_key(
     packet: Packet, direction: PacketDirection

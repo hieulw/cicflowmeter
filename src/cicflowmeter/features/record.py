@@ -8,8 +8,8 @@ from itertools import chain
 from typing import TYPE_CHECKING, cast
 
 from .context import PacketDirection
-from .flag_count import FlagCount
-from .flow_bytes import FlowBytes
+from .flag_count import FlagCount, TCPFlag
+from .header_length import HeaderLength
 from .packet_count import PacketCount
 from .packet_length import PacketLength
 from .packet_time import PacketTime
@@ -32,8 +32,8 @@ class _Features:
         return PacketLength(self.flow)
 
     @cached_property
-    def sizes(self):
-        return FlowBytes(self.flow)
+    def headers(self):
+        return HeaderLength(self.flow)
 
     @cached_property
     def counts(self):
@@ -104,9 +104,9 @@ _FEATURES: dict[str, _Getter | str] = {
     "pkt_len_mean": lambda f: f.lengths.get_mean(),
     "pkt_len_std": lambda f: f.lengths.get_std(),
     "pkt_len_var": lambda f: f.lengths.get_var(),
-    "fwd_header_len": lambda f: f.sizes.get_forward_header_bytes(),
-    "bwd_header_len": lambda f: f.sizes.get_reverse_header_bytes(),
-    "fwd_seg_size_min": lambda f: f.sizes.get_min_forward_header_bytes(),
+    "fwd_header_len": lambda f: f.headers.get_total(FWD),
+    "bwd_header_len": lambda f: f.headers.get_total(BWD),
+    "fwd_seg_size_min": lambda f: f.headers.get_min(FWD),
     "fwd_act_data_pkts": lambda f: f.counts.has_payload(FWD),
     "flow_iat_mean": lambda f: f.flow_iat["mean"],
     "flow_iat_max": lambda f: f.flow_iat["max"],
@@ -122,19 +122,19 @@ _FEATURES: dict[str, _Getter | str] = {
     "bwd_iat_min": lambda f: f.bwd_iat["min"],
     "bwd_iat_mean": lambda f: f.bwd_iat["mean"],
     "bwd_iat_std": lambda f: f.bwd_iat["std"],
-    "fwd_psh_flags": lambda f: f.flags.count("PSH", FWD),
-    "bwd_psh_flags": lambda f: f.flags.count("PSH", BWD),
-    "fwd_urg_flags": lambda f: f.flags.count("URG", FWD),
-    "bwd_urg_flags": lambda f: f.flags.count("URG", BWD),
-    "fin_flag_cnt": lambda f: f.flags.count("FIN"),
-    "syn_flag_cnt": lambda f: f.flags.count("SYN"),
-    "rst_flag_cnt": lambda f: f.flags.count("RST"),
-    "psh_flag_cnt": lambda f: f.flags.count("PSH"),
-    "ack_flag_cnt": lambda f: f.flags.count("ACK"),
-    "urg_flag_cnt": lambda f: f.flags.count("URG"),
-    "ece_flag_cnt": lambda f: f.flags.count("ECE"),
+    "fwd_psh_flags": lambda f: f.flags.count(TCPFlag.PSH, FWD),
+    "bwd_psh_flags": lambda f: f.flags.count(TCPFlag.PSH, BWD),
+    "fwd_urg_flags": lambda f: f.flags.count(TCPFlag.URG, FWD),
+    "bwd_urg_flags": lambda f: f.flags.count(TCPFlag.URG, BWD),
+    "fin_flag_cnt": lambda f: f.flags.count(TCPFlag.FIN),
+    "syn_flag_cnt": lambda f: f.flags.count(TCPFlag.SYN),
+    "rst_flag_cnt": lambda f: f.flags.count(TCPFlag.RST),
+    "psh_flag_cnt": lambda f: f.flags.count(TCPFlag.PSH),
+    "ack_flag_cnt": lambda f: f.flags.count(TCPFlag.ACK),
+    "urg_flag_cnt": lambda f: f.flags.count(TCPFlag.URG),
+    "ece_flag_cnt": lambda f: f.flags.count(TCPFlag.ECE),
     "down_up_ratio": lambda f: f.counts.get_down_up_ratio(),
-    "pkt_size_avg": lambda f: f.lengths.get_avg(),
+    "pkt_size_avg": lambda f: f.lengths.get_mean(),
     "init_fwd_win_byts": lambda f: f.flow.init_window_size[FWD] or 0,
     "init_bwd_win_byts": lambda f: f.flow.init_window_size[BWD] or 0,
     "active_max": lambda f: f.active["max"],
@@ -145,15 +145,15 @@ _FEATURES: dict[str, _Getter | str] = {
     "idle_min": lambda f: f.idle["min"],
     "idle_mean": lambda f: f.idle["mean"],
     "idle_std": lambda f: f.idle["std"],
-    "fwd_byts_b_avg": lambda f: f.sizes.get_bytes_per_bulk(FWD),
-    "fwd_pkts_b_avg": lambda f: f.sizes.get_packets_per_bulk(FWD),
-    "bwd_byts_b_avg": lambda f: f.sizes.get_bytes_per_bulk(BWD),
-    "bwd_pkts_b_avg": lambda f: f.sizes.get_packets_per_bulk(BWD),
-    "fwd_blk_rate_avg": lambda f: f.sizes.get_bulk_rate(FWD),
-    "bwd_blk_rate_avg": lambda f: f.sizes.get_bulk_rate(BWD),
+    "fwd_byts_b_avg": lambda f: f.flow.bulk[FWD].bytes_per_bulk,
+    "fwd_pkts_b_avg": lambda f: f.flow.bulk[FWD].packets_per_bulk,
+    "bwd_byts_b_avg": lambda f: f.flow.bulk[BWD].bytes_per_bulk,
+    "bwd_pkts_b_avg": lambda f: f.flow.bulk[BWD].packets_per_bulk,
+    "fwd_blk_rate_avg": lambda f: f.flow.bulk[FWD].rate,
+    "bwd_blk_rate_avg": lambda f: f.flow.bulk[BWD].rate,
     "fwd_seg_size_avg": "fwd_pkt_len_mean",
     "bwd_seg_size_avg": "bwd_pkt_len_mean",
-    "cwr_flag_count": lambda f: f.flags.count("CWR"),
+    "cwr_flag_count": lambda f: f.flags.count(TCPFlag.CWR),
     "subflow_fwd_pkts": "tot_fwd_pkts",
     "subflow_bwd_pkts": "tot_bwd_pkts",
     "subflow_fwd_byts": "totlen_fwd_pkts",

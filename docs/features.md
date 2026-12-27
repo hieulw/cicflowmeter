@@ -11,7 +11,7 @@ A record describes the packets seen for one IPv4 TCP or UDP flow, not necessaril
 | `flow_pkts_s`, `fwd_pkts_s`, `bwd_pkts_s`, `flow_byts_s` | Packet counts or total captured packet bytes divided by the whole flow duration in seconds. Rates are zero for a zero-duration flow. |
 | `totlen_*_pkts`, `*_pkt_len_*`, `pkt_len_*`, `pkt_size_avg` | Total or summary statistics of the entire Scapy packet's length, including any captured link-layer headers. Lengths and standard deviations are in bytes; variance is in bytes squared. These are not payload sizes. |
 | `fwd_header_len`, `bwd_header_len` | Total IPv4 header bytes per direction. TCP and UDP headers are not included. |
-| `fwd_act_data_pkts` | Number of forward packets with a nonempty transport payload as decoded by Scapy. |
+| `fwd_act_data_pkts` | Number of forward packets with a nonempty transport payload. Link-layer padding of short frames is not payload. |
 | `flow_iat_*`, `fwd_iat_*`, `bwd_iat_*` | Interarrival-time statistics in seconds. Directional IAT uses consecutive packets in that direction only. |
 | `active_*`, `idle_*` | Seconds per active period and idle gap. A gap greater than five seconds ends an active period; active duration is its last timestamp minus its first. Zero-length active periods are not counted. |
 | `*_flag_cnt`, `cwr_flag_count`, `*_psh_flags`, `*_urg_flags` | Counts of TCP packets carrying the named flag. A packet can count for multiple flags. |
