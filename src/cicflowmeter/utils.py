@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections.abc import Iterable
 from itertools import islice, zip_longest
 
 import numpy
@@ -27,12 +28,12 @@ def random_string():
     return uuid.uuid4().hex[:6].upper().replace("0", "X").replace("O", "Y")
 
 
-def get_statistics(alist: list):
+def get_statistics(alist: Iterable):
     """Get summary statistics of a list"""
     iat = dict()
     alist = [float(x) for x in alist]
 
-    if len(alist) > 1:
+    if alist:
         iat["total"] = sum(alist)
         iat["max"] = max(alist)
         iat["min"] = min(alist)

@@ -1,78 +1,74 @@
 # Python CICFlowMeter
 
-> This project is not maintained actively by me. If you found something wrong (bugs, incorrect results) feel free to create issues or pull requests.
+Convert a packet capture into one row of measurements per bidirectional flow. A flow groups IPv4 TCP or UDP packets by protocol, addresses, and ports. It summarizes the traffic rather than exporting each packet. This tool is inspired by [UNB CICFlowMeter](https://www.unb.ca/cic/research/applications.html#CICFlowMeter); it is not Cisco NetFlow or a drop-in match for the [Java implementation](https://github.com/ahlashkari/CICFlowMeter).
 
----
+## Try it with three packets
 
-## ⚡️ Version 0.4.0: Major Refactor (June 2025)
-
-- The tool now uses a custom `FlowSession` and the `prn` callback of Scapy's `AsyncSniffer` for all flow processing, instead of relying on Scapy's `DefaultSession`/session system.
-- All flow logic, feature extraction, and output are now fully managed by the project code, not by Scapy internals.
-- The `process` method always returns `None`, preventing unwanted packet printing by Scapy.
-- Logging is robust: only shows debug output if `-v` is set.
-- All flows are always flushed at the end, even for small pcaps.
-- This project is a CICFlowMeter-like tool (see [UNB CICFlowMeter](https://www.unb.ca/cic/research/applications.html#CICFlowMeter)), not Cisco NetFlow. It extracts custom flow features as in the original Java CICFlowMeter.
-- The refactor does not change the set of features/fields extracted, only how packets are routed to your logic.
-
----
-
-### Installation
+Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/). From a checkout:
 
 ```sh
-git clone https://github.com/hieulw/cicflowmeter
-cd cicflowmeter
 uv sync
-source .venv/bin/activate
+uv run python examples/make_example.py example.pcap
+uv run cicflowmeter -f example.pcap -c flows.csv \
+  --fields protocol,flow_duration,flow_pkts_s,tot_fwd_pkts,tot_bwd_pkts,fwd_iat_mean
+cat flows.csv
 ```
 
-### Usage
+This example creates an offline capture. It sends no packets and needs no capture permissions.
+
+| Time (s) | Source | Destination |
+| ---: | --- | --- |
+| 0 | `192.0.2.1:12345` | `192.0.2.2:9000` |
+| 1 | `192.0.2.1:12345` | `192.0.2.2:9000` |
+| 3 | `192.0.2.2:9000` | `192.0.2.1:12345` |
+
+```csv
+protocol,flow_duration,flow_pkts_s,tot_fwd_pkts,tot_bwd_pkts,fwd_iat_mean
+17,3.0,1.0,2,1,1.0
+```
+
+`17` is UDP. The first observed packet defines *forward*, so two packets are forward and one is backward. Three packets over three seconds gives one packet per second. The two forward packets are one second apart, so the forward interarrival-time (IAT) mean is one second.
+
+See the [feature guide](docs/features.md) for units, byte-counting conventions, and fields that are aliases rather than independent measurements.
+
+## Use your own capture
 
 ```sh
-usage: cicflowmeter [-h] (-i INPUT_INTERFACE | -f INPUT_FILE | -d INPUT_DIRECTORY) (-c | -u) [--fields FIELDS] [--merge] [-v] output
-
-positional arguments:
-  output                output file name (in csv mode), url (in url mode), or output directory (in directory mode)
-
-options:
-  -h, --help            show this help message and exit
-  -i INPUT_INTERFACE, --interface INPUT_INTERFACE
-                        capture online data from INPUT_INTERFACE
-  -f INPUT_FILE, --file INPUT_FILE
-                        capture offline data from INPUT_FILE
-  -d INPUT_DIRECTORY, --directory INPUT_DIRECTORY
-                        capture offline data from all pcap files in INPUT_DIRECTORY
-  -c, --csv             output flows as csv
-  -u, --url             output flows as request to url
-  --fields FIELDS       comma separated fields to include in output (default: all)
-  --merge               merge all pcap files into a single CSV (only works with -d/--directory mode)
-  -v, --verbose         more verbose
+uv run cicflowmeter -f capture.pcap -c flows.csv
+uv run cicflowmeter -d captures/ -c results/
+uv run cicflowmeter -d captures/ -c results/ --merge
+uv run cicflowmeter --help
 ```
 
-Convert pcap file to flow csv:
+Directory mode only supports CSV. It reads PCAP and PCAPNG files in filename order. Without `--merge`, capture basenames must be unique (ignoring case). With `--merge`, each capture is still processed independently; only the output rows are combined in `results/merged_output.csv`. If a capture fails, processing continues with the other files and exits nonzero. Output may be partial.
 
-```
-cicflowmeter -f example.pcap -c flows.csv
-```
+Use `--fields` to select exact column names. Spaces around commas are allowed, unknown names are errors, and selected columns retain the standard export order.
 
-Convert all PCAP files in a directory (separate CSVs)
+### When a flow ends
 
-```
-cicflowmeter -d ./pcap_folder/ -c ./csv_output/
-```
+A row is emitted after 240 seconds of inactivity, once its observed packet span reaches 90 seconds, or at the end of a capture. Offline expiration uses capture time. TCP RST ends a flow immediately; a FIN half-closes one direction, and a FIN from the other direction ends the flow. The closing packet is included. This is a packet-based rule, not TCP connection reconstruction: a later packet, including a trailing ACK, may start a new flow.
 
-Convert all PCAP files in a directory (merged into single CSV)
+### Live capture and HTTP output
 
-```
-cicflowmeter -d ./pcap_folder/ -c ./csv_output/ --merge
+Live capture needs the applicable capture permissions on your system. Capture only traffic you are authorized to inspect. To POST one JSON record per flow to a server you control:
+
+```sh
+uv run cicflowmeter -i eth0 -u http://localhost:8080/flows
 ```
 
-Sniff packets real-time from interface to flow request: (**need root permission**)
+Replace `eth0` with your interface. HTTP delivery failures are logged without retrying. The tool continues sending other flows and exits nonzero when the capture ends if any delivery failed.
 
+## Contribute
+
+```mermaid
+flowchart LR
+    capture[Scapy: file or live input] --> tracker[FlowSession: grouping and expiry]
+    tracker --> record[Feature record: names and values]
+    record --> writer[CSV or HTTP writer]
 ```
-cicflowmeter -i eth0 -u http://localhost:8080/predict
+
+The CLI owns capture, flushing, and writer cleanup. Start with `tests/test_pipeline.py` for examples that exercise the packet-to-row path, or `tests/test_features.py` for feature-level checks.
+
+```sh
+uv run pytest tests/test_pipeline.py tests/test_features.py
 ```
-
-### References:
-
-1. https://www.unb.ca/cic/research/applications.html#CICFlowMeter
-2. https://github.com/ahlashkari/CICFlowMeter

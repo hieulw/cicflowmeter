@@ -198,57 +198,20 @@ def test_features(mock_flow_data):
 
 
 def test_packet_flow_key(mock_packets):
-    tcp_fwd_1, tcp_fwd_2, tcp_rev_1, tcp_rev_2, icmp_packet, udp_packet = mock_packets
+    tcp_fwd, _, tcp_rev, _, icmp_packet, udp_packet = mock_packets
 
-    # ICMP should raise exception as it's not TCP/UDP
-    with pytest.raises(Exception, match="Only TCP protocols are supported."):
+    with pytest.raises(ValueError, match="Only IPv4 TCP and UDP packets are supported"):
         get_packet_flow_key(icmp_packet, PacketDirection.FORWARD)
 
-    """
-    get_packet_flow_key returns a tuple:
-    Forward: (src_ip, dst_ip, src_port, dst_port)
-    Reverse: (dst_ip, src_ip, dst_port, src_port) - Keys are swapped for lookup
-    """
-    tcp_fwd_1, tcp_fwd_2, tcp_rev_1, tcp_rev_2, icmp_packet, udp_packet = (
-        mock_packets  # Use destructured packets
+    tcp_key = ("192.168.1.2", "192.168.1.1", 12345, 80, 6)
+    assert get_packet_flow_key(tcp_fwd, PacketDirection.FORWARD) == tcp_key
+    assert get_packet_flow_key(tcp_rev, PacketDirection.REVERSE) == tcp_key
+    assert get_packet_flow_key(udp_packet, PacketDirection.FORWARD) == (
+        "192.168.1.2", "192.168.1.1", 12346, 53, 17
     )
-
-    tcp_forward_key = get_packet_flow_key(tcp_fwd_1, PacketDirection.FORWARD)
-    # Use a reverse packet (tcp_rev_1) to test the REVERSE direction logic
-    tcp_reverse_key = get_packet_flow_key(tcp_rev_1, PacketDirection.REVERSE)
-    udp_forward_key = get_packet_flow_key(udp_packet, PacketDirection.FORWARD)
-    # Use the same UDP packet but request REVERSE direction key
-    udp_reverse_key = get_packet_flow_key(udp_packet, PacketDirection.REVERSE)
-
-    # Check structure
-    assert len(tcp_forward_key) == 4
-    assert len(tcp_reverse_key) == 4
-
-    # Test IP/Port values for FORWARD key (using tcp_fwd_1)
-    assert tcp_forward_key[0] == "192.168.1.2"
-    assert tcp_forward_key[1] == "192.168.1.1"
-    assert tcp_forward_key[2] == 12345
-    assert tcp_forward_key[3] == 80
-
-    # Test IP/Port values for REVERSE key (using tcp_rev_1)
-    # The key should represent the original flow direction (1.2 -> 1.1),
-    # even though the packet is 1.1 -> 1.2
-    assert tcp_reverse_key[0] == "192.168.1.2"  # Original Src IP
-    assert tcp_reverse_key[1] == "192.168.1.1"  # Original Dst IP
-    assert tcp_reverse_key[2] == 12345  # Original Src Port
-    assert tcp_reverse_key[3] == 80  # Original Dst Port
-
-    # Test consistency between TCP and UDP forward keys (different ports)
-    assert tcp_forward_key[0] == udp_forward_key[0]  # src ip
-    assert tcp_forward_key[1] == udp_forward_key[1]  # dst ip
-    assert tcp_forward_key[2] != udp_forward_key[2]  # src port (12345 vs 12346)
-    assert tcp_forward_key[3] != udp_forward_key[3]  # dst port (80 vs 53)
-
-    # Test consistency between forward and reverse keys for the *same* protocol flow
-    assert tcp_forward_key[0] == tcp_reverse_key[0]  # Effective Src IP
-    assert tcp_forward_key[1] == tcp_reverse_key[1]  # Effective Dst IP
-    assert tcp_forward_key[2] == tcp_reverse_key[2]  # Effective Src Port
-    assert tcp_forward_key[3] == tcp_reverse_key[3]  # Effective Dst Port
+    assert get_packet_flow_key(udp_packet, PacketDirection.REVERSE) == (
+        "192.168.1.1", "192.168.1.2", 53, 12346, 17
+    )
 
 
 def test_flow_duration(mock_flow_data):

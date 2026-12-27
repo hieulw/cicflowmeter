@@ -1,8 +1,10 @@
+.PHONY: install clean release-minor release-patch publish
+
 install:
 	@uv sync
 
 clean:
-	rm -rf *.egg-info build dist report.xml *.csv
+	rm -rf -- build dist
 
 release-minor:
 	@uv version --bump minor

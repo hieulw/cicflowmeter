@@ -1,36 +1,59 @@
+from functools import cached_property
+
 import numpy
 from scipy import stats as stat
 
 
+class _LengthSummary:
+    def __init__(self, lengths: list[int]):
+        self.lengths = lengths
+
+    @cached_property
+    def total(self) -> int:
+        return sum(self.lengths)
+
+    @cached_property
+    def variance(self) -> float:
+        return numpy.var(self.lengths) if self.lengths else 0
+
+
 class PacketLength:
-    """This class extracts features related to the Packet Lengths.
-
-    Attributes:
-        mean_count (int): The row number.
-        grand_total (float): The cummulative total of the means.
-
-    """
-
-    mean_count = 0
-    grand_total = 0
+    """Measure packet sizes once while building a flow record."""
 
     def __init__(self, flow):
         self.flow = flow
+        self._summaries = {}
 
-    def get_packet_length(self, packet_direction=None) -> list:
-        """Creates a list of packet lengths.
+    def _summary(self, packet_direction) -> _LengthSummary:
+        if summary := self._summaries.get(packet_direction):
+            return summary
 
-        Returns:
-            packet_lengths (List[int]):
-
-        """
-        if packet_direction is not None:
-            return [
-                len(packet)
-                for packet, direction in self.flow.packets
+        packets = self.flow.packets
+        if packet_direction is None and self._summaries:
+            # Directional columns may have been requested before the overall ones.
+            measured = {
+                direction: iter(summary.lengths) for direction, summary in self._summaries.items()
+            }
+            lengths = [
+                next(measured[direction]) if direction in measured else len(packet)
+                for packet, direction in packets
+            ]
+        elif packet_direction is None:
+            lengths = [len(packet) for packet, _ in packets]
+        elif None in self._summaries:
+            lengths = [
+                length for (_, direction), length in zip(packets, self._summaries[None].lengths)
                 if direction == packet_direction
             ]
-        return [len(packet) for packet, _ in self.flow.packets]
+        else:
+            lengths = [len(packet) for packet, direction in packets if direction == packet_direction]
+
+        summary = self._summaries[packet_direction] = _LengthSummary(lengths)
+        return summary
+
+    def get_packet_length(self, packet_direction=None) -> list:
+        """Return a copy of the measured packet sizes in capture order."""
+        return self._summary(packet_direction).lengths.copy()
 
     def get_header_length(self, packet_direction=None) -> list:
         """Creates a list of packet lengths.
@@ -72,10 +95,7 @@ class PacketLength:
             packet_lengths (int):
 
         """
-        try:
-            return max(self.get_packet_length(packet_direction))
-        except ValueError:
-            return 0
+        return max(self._summary(packet_direction).lengths, default=0)
 
     def get_min(self, packet_direction=None) -> int:
         """Min packet lengths in forward direction.
@@ -84,10 +104,7 @@ class PacketLength:
             packet_lengths (int):
 
         """
-        try:
-            return min(self.get_packet_length(packet_direction))
-        except ValueError:
-            return 0
+        return min(self._summary(packet_direction).lengths, default=0)
 
     def get_total(self, packet_direction=None) -> int:
         """Total packet lengths by direction.
@@ -96,7 +113,7 @@ class PacketLength:
             packet_lengths (int):
 
         """
-        return sum(self.get_packet_length(packet_direction))
+        return self._summary(packet_direction).total
 
     def get_avg(self, packet_direction=None) -> int:
         """Total packet lengths by direction.
@@ -105,11 +122,8 @@ class PacketLength:
             packet_lengths (int):
 
         """
-        count = len(self.get_packet_length(packet_direction))
-
-        if count > 0:
-            return self.get_total(packet_direction) / count
-        return 0
+        summary = self._summary(packet_direction)
+        return summary.total / len(summary.lengths) if summary.lengths else 0
 
     def first_fifty(self) -> list:
         """Returns first 50 packet sizes
@@ -118,7 +132,7 @@ class PacketLength:
             List of Packet Sizes
 
         """
-        return self.get_packet_length()[:50]
+        return self._summary(None).lengths[:50]
 
     def get_var(self, packet_direction=None) -> float:
         """The variation of packet lengths in a network Feature.
@@ -127,10 +141,7 @@ class PacketLength:
             float: The variation of packet lengths.
 
         """
-        var = 0
-        if len(self.get_packet_length(packet_direction)) > 0:
-            var = numpy.var(self.get_packet_length(packet_direction))
-        return var
+        return self._summary(packet_direction).variance
 
     def get_std(self, packet_direction=None) -> float:
         """The standard deviation of packet lengths in a network flow.
@@ -148,11 +159,7 @@ class PacketLength:
             float: The mean of packet lengths.
 
         """
-        mean = 0
-        if len(self.get_packet_length(packet_direction)) > 0:
-            mean = numpy.mean(self.get_packet_length(packet_direction))
-
-        return mean
+        return self.get_avg(packet_direction)
 
     def get_median(self) -> float:
         """The median of packet lengths in a network flow.

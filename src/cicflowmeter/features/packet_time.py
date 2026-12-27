@@ -30,18 +30,15 @@ class PacketTime:
         return packet_times
 
     def get_packet_iat(self, packet_direction=None):
-        if packet_direction is not None:
-            packets = [
-                packet
-                for packet, direction in self.flow.packets
-                if direction == packet_direction
-            ]
-        else:
-            packets = [packet for packet, _ in self.flow.packets]
-
-        return [
-            float(packets[i].time - packets[i - 1].time) for i in range(1, len(packets))
-        ]
+        intervals = []
+        previous_time = None
+        for packet, direction in self.flow.packets:
+            if packet_direction is not None and direction != packet_direction:
+                continue
+            if previous_time is not None:
+                intervals.append(float(packet.time - previous_time))
+            previous_time = packet.time
+        return intervals
 
     def relative_time_list(self):
         relative_time_list = []
@@ -76,7 +73,7 @@ class PacketTime:
 
         """
 
-        return max(self._get_packet_times())
+        return float(self.flow.duration)
 
     def get_var(self):
         """Calculates the variation of packet times in a network flow.

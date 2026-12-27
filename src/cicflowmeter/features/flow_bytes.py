@@ -10,31 +10,6 @@ class FlowBytes:
     def __init__(self, flow):
         self.flow = flow
 
-    def get_bytes(self) -> int:
-        """Calculates the amount bytes being transfered.
-
-        Returns:
-            int: The amount of bytes.
-
-        """
-        return sum(len(packet) for packet, _ in self.flow.packets)
-
-    def get_rate(self) -> float:
-        """Calculates the rate of the bytes being transfered in the current flow.
-
-        Returns:
-            float: The bytes/sec sent.
-
-        """
-        duration = PacketTime(self.flow).get_duration()
-
-        if duration == 0:
-            rate = 0
-        else:
-            rate = self.get_bytes() / duration
-
-        return rate
-
     def get_bytes_sent(self) -> int:
         """Calculates the amount bytes sent from the machine being used to run DoHlyzer.
 
@@ -258,10 +233,10 @@ class FlowBytes:
             direction is PacketDirection.FORWARD
             and self.flow.forward_bulk_duration != 0
         ):
-            return self.flow.forward_bulk_size / self.flow.forward_bulk_duration
+            return self.flow.forward_bulk_size / float(self.flow.forward_bulk_duration)
         if (
             direction is PacketDirection.REVERSE
             and self.flow.backward_bulk_duration != 0
         ):
-            return self.flow.backward_bulk_size / self.flow.backward_bulk_duration
+            return self.flow.backward_bulk_size / float(self.flow.backward_bulk_duration)
         return 0

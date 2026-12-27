@@ -1,5 +1,6 @@
 from enum import Enum, auto
 
+from scapy.layers.inet import IP, TCP, UDP
 from scapy.packet import Packet
 
 
@@ -15,45 +16,15 @@ class PacketDirection(Enum):
     REVERSE = auto()
 
 
-def get_packet_flow_key(packet: Packet, direction: PacketDirection) -> tuple:
-    """Creates a key signature for a packet.
+def get_packet_flow_key(
+    packet: Packet, direction: PacketDirection
+) -> tuple[str, str, int, int, int]:
+    """Return IPv4 endpoints, ports, and the IP protocol number in flow order."""
+    ip = packet.getlayer(IP)
+    if ip is None or not isinstance(ip.payload, (TCP, UDP)):
+        raise ValueError("Only IPv4 TCP and UDP packets are supported.")
 
-    Summary:
-        Creates a key signature for a packet so it can be
-        assigned to a flow.
-
-    Args:
-        packet: A network packet
-        direction: The direction of a packet
-
-    Returns:
-        A tuple of the String IPv4 addresses of the destination,
-        the source port as an int,
-        the time to live value,
-        the window size, and
-        TCP flags.
-
-    """
-
-    if "TCP" in packet:
-        protocol = "TCP"
-    elif "UDP" in packet:
-        protocol = "UDP"
-    else:
-        raise Exception("Only TCP protocols are supported.")
-
+    transport = ip.payload
     if direction == PacketDirection.FORWARD:
-        dest_ip = packet["IP"].dst
-        src_ip = packet["IP"].src
-        src_port = packet[protocol].sport
-        dest_port = packet[protocol].dport
-        # Return the tuple in the order (src_ip, dest_ip, src_port, dest_port) for FORWARD
-        return src_ip, dest_ip, src_port, dest_port
-    else: # REVERSE
-        dest_ip = packet["IP"].src
-        src_ip = packet["IP"].dst
-        src_port = packet[protocol].dport
-        dest_port = packet[protocol].sport
-        # Return the tuple in the order (src_ip, dest_ip, src_port, dest_port)
-        # The assignments above handle the direction swapping logic.
-        return src_ip, dest_ip, src_port, dest_port
+        return ip.src, ip.dst, transport.sport, transport.dport, ip.proto
+    return ip.dst, ip.src, transport.dport, transport.sport, ip.proto
