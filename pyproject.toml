@@ -13,7 +13,6 @@ classifiers = [
 ]
 dependencies = [
     "numpy>=1.26.2",
-    "scipy>=1.11.4",
     "scapy>=2.5.0",
     "requests>=2.31.0",
 ]
