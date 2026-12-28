@@ -438,3 +438,30 @@ def test_ethernet_padding_is_not_payload(monkeypatch, tmp_path, udp, payload, da
     assert float(row["fwd_byts_b_avg"]) == data_packets * len(payload)
     # Captured frame sizes still include the padding.
     assert int(row["totlen_fwd_pkts"]) == sum(map(len, packets))
+
+
+def test_unavailable_interface_preserves_previous_output(monkeypatch, tmp_path):
+    output = tmp_path / "flows.csv"
+    output.write_text("previous result\n")
+
+    with pytest.raises(SystemExit, match="Cannot capture on 'no-such-interface'"):
+        run_cli(monkeypatch, "-i", "no-such-interface", "-c", output)
+
+    assert output.read_text() == "previous result\n"
+
+
+def test_interrupted_live_capture_flushes_and_replaces_output(monkeypatch, tmp_path):
+    output = tmp_path / "flows.csv"
+    output.write_text("previous result\n")
+    use_live_packets(monkeypatch, [packet(0), packet(1, reverse=True)])
+    join = AsyncSniffer.join
+
+    def interrupted_join(self):
+        join(self)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(AsyncSniffer, "join", interrupted_join)
+    run_cli(monkeypatch, "-i", "test0", "-c", output)
+
+    row, = csv_rows(output)
+    assert (row["tot_fwd_pkts"], row["tot_bwd_pkts"]) == ("1", "1")

@@ -44,10 +44,17 @@ def _run_offline(reader, writer, fields, verbose):
         session.flush_flows()
 
 
-def _run_live(interface, writer, fields, verbose):
-    session = FlowSession(writer, fields, verbose)
+def _run_live(interface, mode, output, fields, verbose):
     started = threading.Event()
+    session = timer = None
     failures = []
+
+    def start_session():
+        # Runs once the interface is open: creating a CSV discards any previous contents.
+        nonlocal session, timer
+        started.set()
+        session = FlowSession(output_writer_factory(mode, output), fields, verbose)
+        timer = _start_periodic_gc(session, GC_INTERVAL)
 
     def process(packet):
         # Scapy only warns when a callback raises, so keep the error to report it.
@@ -59,9 +66,8 @@ def _run_live(interface, writer, fields, verbose):
 
     sniffer = AsyncSniffer(
         iface=interface, filter="ip and (tcp or udp)", prn=process, store=False,
-        started_callback=started.set,
+        started_callback=start_session,
     )
-    stop, thread = _start_periodic_gc(session, GC_INTERVAL)
     try:
         sniffer.start()
         sniffer.join()
@@ -76,9 +82,13 @@ def _run_live(interface, writer, fields, verbose):
             raise
         raise SystemExit(f"Cannot capture on '{interface}': {error}") from None
     finally:
-        stop.set()
-        thread.join()
-        session.flush_flows()
+        if timer is not None:
+            stop, thread = timer
+            stop.set()
+            thread.join()
+        if session is not None:
+            with closing(session.output_writer):
+                session.flush_flows()
 
     if failures:
         raise failures[0]
@@ -189,8 +199,7 @@ def main():
         elif args.file is not None:
             _process_file(args.file, args.mode, args.output, fields, args.verbose)
         else:
-            with closing(output_writer_factory(args.mode, args.output)) as writer:
-                _run_live(args.interface, writer, fields, args.verbose)
+            _run_live(args.interface, args.mode, args.output, fields, args.verbose)
     except KeyboardInterrupt:
         if args.interface is None:
             raise SystemExit(130) from None

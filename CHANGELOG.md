@@ -7,7 +7,7 @@
 
 ### Fixed
 - Ethernet padding is no longer counted as payload. This can lower `fwd_act_data_pkts` and change the bulk columns (`*_byts_b_avg`, `*_pkts_b_avg`, `*_blk_rate_avg`) compared with earlier versions.
-- An unreadable capture no longer erases an existing CSV, and `-f` refuses to write its output over the input capture.
+- An unreadable capture or unavailable interface no longer erases an existing CSV, and `-f` refuses to write its output over the input capture.
 - Errors while processing packets, and live captures that stop on their own, now exit nonzero instead of appearing successful.
 
 ## [0.4.0] - 2025-06-08
