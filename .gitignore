@@ -10,3 +10,4 @@ venv/
 *.pyc
 .idea
 .aider*
+*_report.html
