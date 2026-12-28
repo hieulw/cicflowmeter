@@ -72,3 +72,24 @@ The CLI owns capture, flushing, and writer cleanup. Start with `tests/test_pipel
 ```sh
 uv run pytest tests/test_pipeline.py tests/test_features.py
 ```
+
+## Flow reports (visualization)
+
+Generate a self-contained, interactive HTML report from one or more flow CSVs:
+top talkers by volume, a clients → servers → services Sankey, a protocol → port
+treemap, feature distributions, and a Spearman correlation heatmap.
+
+```sh
+uv run --group viz python tools/flow_report.py flows.csv      # single CSV
+uv run --group viz python tools/flow_report.py csv_out/*.csv  # multiple CSVs
+make report CSV=flows.csv                                     # shortcut
+```
+
+Output defaults to `<name>_report.html` next to the first input
+(`flows_report.html` for multiple inputs). The report is fully offline —
+plotly.js is inlined.
+
+## References:
+
+1. https://www.unb.ca/cic/research/applications.html#CICFlowMeter
+2. https://github.com/ahlashkari/CICFlowMeter

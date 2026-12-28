@@ -14,7 +14,7 @@ classifiers = [
 dependencies = [
     "numpy>=1.26.2",
     "scapy>=2.5.0",
-    "requests>=2.31.0",
+    "requests>=2.34.2",
 ]
 changelog = "CHANGELOG.md"
 homepage = "https://github.com/hieulw/cicflowmeter"
@@ -27,6 +27,10 @@ cicflowmeter = "cicflowmeter.sniffer:main"
 dev = [
     "pytest",
     "ruff",
+]
+viz = [
+    "pandas>=2.2",
+    "plotly>=5.22",
 ]
 
 [build-system]

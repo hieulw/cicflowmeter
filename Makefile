@@ -4,7 +4,10 @@ install:
 	@uv sync
 
 clean:
-	rm -rf -- build dist
+	rm -rf *.egg-info build dist report.xml *.csv *_report.html
+
+report:
+	@uv run --group viz python tools/flow_report.py $(if $(CSV),$(CSV),flows.csv)
 
 release-minor:
 	@uv version --bump minor
